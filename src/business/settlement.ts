@@ -14,6 +14,8 @@ export function settlementPreview(state:State,station:string,month:string){
     purpose:claim.purpose,
     kg:claim.kg,
     dueCents:claim.dueCents,
+    method:claim.lines[0]?.method??'',
+    methodVersion:claim.lines[0]?.methodVersion??'',
     proof:digest(claim)
   }));
   const pending=[...state.allocations.values()].filter(entry=>{
@@ -21,12 +23,28 @@ export function settlementPreview(state:State,station:string,month:string){
     return present(state.demands,entry.allocation.demand).demand.month===month;
   }).map(entry=>entry.allocation.id).sort(ordered);
   const missing=[...state.batches.values()].filter(entry=>
-    entry.batch.station===station&&entry.batch.month===month&&entry.intakes.length&&!entry.releasedCertificate
+    entry.batch.station===station&&entry.batch.month===month&&entry.intakes.length&&
+    entry.releasedCertificates.length===0
   ).map(entry=>entry.batch.id).sort(ordered);
   const totalKg=sum(lines.map(l=>l.kg),'结算额度');
   const totalCents=sum(lines.map(l=>l.dueCents),'结算金额');
+  // 按方法+版本分列保留各自口径；不把不可比较的强度汇成单一对外指标
+  const caliberMap=new Map<string,{method:string;methodVersion:string;kg:number;cents:number;claims:string[]}>();
+  for (const claim of current){
+    for (const line of claim.lines){
+      const key=line.method+'@'+line.methodVersion;
+      const group=caliberMap.get(key)??{method:line.method,methodVersion:line.methodVersion,kg:0,cents:0,claims:[]};
+      group.kg=sum([group.kg,line.kg],'口径分量');
+      group.cents=sum([group.cents,line.kg*claim.centsPerKilogram],'口径分金额');
+      group.claims.push(claim.id);
+      caliberMap.set(key,group);
+    }
+  }
+  const methodBreakdown=[...caliberMap.values()]
+    .sort((a,b)=>ordered(a.method,b.method)||ordered(a.methodVersion,b.methodVersion))
+    .map(group=>({...group,claims:[...new Set(group.claims)].sort(ordered)}));
   const proof=digest({station,month,lines});
-  return {lines,pending,missing,totalKg,totalCents,proof};
+  return {lines,pending,missing,totalKg,totalCents,methodBreakdown,proof};
 }
 
 export function issueStatement(state:State,{actor,at}:Context,raw:unknown):Event[]{

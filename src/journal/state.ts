@@ -5,6 +5,8 @@ export function empty():State{
   return {
     stations:new Map(),
     agreements:new Map(),
+    methods:new Map(),
+    conversionRules:new Map(),
     batches:new Map(),
     certificates:new Map(),
     demands:new Map(),
@@ -26,10 +28,25 @@ export function replay(state:State,event:Event,actor:string){
       state.agreements.set(event.value.id,event.value);
       break;
     }
+    case 'method-registered': {
+      state.methods.set(event.value.id+'@'+event.value.version,event.value);
+      break;
+    }
+    case 'conversion-registered': {
+      state.conversionRules.set(event.value.id,event.value);
+      break;
+    }
+    case 'method-retired': {
+      const method=present(state.methods,event.method+'@'+event.version);
+      method.retired=[...method.retired,{use:event.use,retiredAt:event.at,notice:event.notice}];
+      break;
+    }
     case 'batch-instructed': {
       state.batches.set(event.value.id,{
         batch:event.value,
         intakes:[],
+        certificates:[],
+        releasedCertificates:[],
         certificate:null,
         releasedCertificate:null
       });
@@ -41,15 +58,27 @@ export function replay(state:State,event:Event,actor:string){
     }
     case 'certificate-filed': {
       state.certificates.set(event.value.id,{source:event.value,filedBy:actor,check:null});
-      present(state.batches,event.value.batch).certificate=event.value.id;
+      const batch=present(state.batches,event.value.batch);
+      batch.certificates=[...batch.certificates,event.value.id];
+      batch.certificate=batch.certificates[0];
       break;
     }
     case 'certificate-checked': {
       present(state.certificates,event.certificate).check=event.value;
       break;
     }
+    case 'certificate-released': {
+      const batch=present(state.batches,event.batch);
+      batch.releasedCertificates=[...batch.releasedCertificates,event.certificate];
+      batch.releasedCertificate=batch.releasedCertificates[0];
+      break;
+    }
     case 'batch-released': {
-      present(state.batches,event.batch).releasedCertificate=event.certificate;
+      const batch=present(state.batches,event.batch);
+      if (!batch.releasedCertificates.includes(event.certificate)){
+        batch.releasedCertificates=[...batch.releasedCertificates,event.certificate];
+      }
+      batch.releasedCertificate=batch.releasedCertificates[0];
       break;
     }
     case 'demand-placed': {

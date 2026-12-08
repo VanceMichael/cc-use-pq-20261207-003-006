@@ -39,7 +39,7 @@ test('释放某份预约后可以重新用量，错误的组合整体无效',()=
     reservation(db);
     published(db,'bad',{certificate:{intensity:300}});
     const previous=db.journal.read((_state,version)=>version);
-    assert.throws(()=>db.write('planner','reserve-allocation',{id:'mixed',demand:'need',items:[{batch:'lot',kg:100},{batch:'bad',kg:50}]}),/强度超过/);
+    assert.throws(()=>db.write('planner','reserve-allocation',{id:'mixed',demand:'need',items:[{batch:'lot',certificate:'cert-lot',kg:100},{batch:'bad',certificate:'cert-bad',kg:50}]}),/强度超过/);
     assert.equal(db.journal.read((_state,version)=>version),previous);
     assert.throws(()=>db.write('planner','reserve-allocation',{...hold,id:'too-large'}),/未分配量/);
     db.write('planner','release-allocation',{allocation:'hold',note:'客户改计划'});
@@ -69,8 +69,8 @@ test('批次的准入随协议用量、来源和日期改变',()=>{
     assert.deepEqual(result.rows.find(row=>row.batch==='strong')?.reasons,['intensity-above-limit']);
     assert.deepEqual(result.rows.find(row=>row.batch==='biomass')?.reasons,['pathway-not-in-agreement']);
     assert.equal(result.rows[0].batch,'good');
-    assert.throws(()=>db.write('planner','reserve-allocation',{...hold,items:[{batch:'early',kg:100}]}),/有效期内/);
-    db.write('planner','reserve-allocation',{...hold,items:[{batch:'good',kg:200}]});
+    assert.throws(()=>db.write('planner','reserve-allocation',{...hold,items:[{batch:'early',certificate:'cert-early',kg:100}]}),/有效期内/);
+    db.write('planner','reserve-allocation',{...hold,items:[{batch:'good',certificate:'cert-good',kg:200}]});
     assert.equal(db.journal.read(state=>supplyBalance(state,'good')).freeKg,500);
   } finally {db.journal.close();}
 });
@@ -80,8 +80,8 @@ test('月度覆盖分析不会重复承诺同一批可用量',()=>{
   try {
     setup(db);
     db.write('admin','add-agreement',{...agreement,id:'flexible',customer:'air',pathways:['residue','waste-oil']});
-    published(db,'a-oil',{certificate:{acceptedKg:300}});
-    published(db,'z-residue',{batch:{pathway:'residue'},certificate:{acceptedKg:300}});
+    published(db,'a-oil',{certificate:{acceptedKg:300,coveredKg:300}});
+    published(db,'z-residue',{batch:{pathway:'residue'},certificate:{acceptedKg:300,coveredKg:300}});
     db.write('air','place-demand',{...request,id:'a-open',agreement:'flexible',kg:300});
     db.write('buyer','place-demand',{...request,id:'z-oil',kg:450});
     const summary=db.journal.read(state=>supplyGap(state,actors.planner,'east','2026-04'));

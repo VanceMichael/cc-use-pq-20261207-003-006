@@ -52,6 +52,10 @@ export const request={
 };
 export function setup(db:Office){
   db.write('admin','add-station',station);
+  db.write('admin','register-method',{
+    id:'demo-method',version:'v1',basis:'演示口径基线版本',
+    validFrom:'2026-01-01',validThrough:'2026-12-31',uses:['airline-program','freight-program']
+  });
   db.write('admin','add-agreement',agreement);
 }
 export function batch(id='lot',overrides={}){
@@ -63,7 +67,7 @@ export function intake(batch='lot',overrides={}){
 }
 export function certificate(batch='lot',overrides={}){
   return {id:'cert-'+batch,batch,issuer:'cooperative',externalId:'approval-'+batch,serial:'serial-'+batch,
-    acceptedKg:700,intensity:190,method:'demo-method',evidence:'证明 '+batch,...overrides};
+    acceptedKg:700,coveredKg:700,intensity:190,method:'demo-method',methodVersion:'v1',evidence:'证明 '+batch,...overrides};
 }
 export function incoming(db:Office,id='lot',settings:{batch?:object;intake?:object;certificate?:object}={}){
   db.write('recv','instruct-batch',batch(id,settings.batch));
@@ -75,7 +79,7 @@ export function published(db:Office,id='lot',settings:{batch?:object;intake?:obj
   db.write('review','check-certificate',{certificate:'cert-'+id,outcome:'approve',note:'对应合成磅单与证明'});
   db.write('recv','release-batch',{batch:id});
 }
-export const hold={id:'hold',demand:'need',items:[{batch:'lot',kg:450}]};
+export const hold={id:'hold',demand:'need',items:[{batch:'lot',certificate:'cert-lot',kg:450}]};
 export function reservation(db:Office){
   setup(db);
   published(db);

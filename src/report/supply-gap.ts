@@ -1,22 +1,27 @@
-import type {Actor,Pathway,State} from '../business/model.js';
-import {permissions,stationOf} from '../business/directory.js';
+import type {Actor,Pathway,State,Use} from '../business/model.js';
+import {permissions,stationOf,agreementAccepts} from '../business/directory.js';
 import {demandBalance} from '../business/claims.js';
-import {supplyBalance} from '../business/supply.js';
+import {certificateBalance,physicalShareBalance} from '../business/supply.js';
 import {ordered,present,sum} from '../core/input.js';
 
 interface Need {
   id:string;
+  agreement:string;
   free:number;
   pathways:Pathway[];
   limit:number;
   start:string;
   through:string;
+  purpose:Use;
 }
 interface Source {
   id:string;
+  certificate:string;
   pathway:Pathway;
   free:number;
   strength:number;
+  method:string;
+  methodVersion:string;
   services:string[];
 }
 interface Edge {
@@ -24,6 +29,11 @@ interface Edge {
   reverse:number;
   capacity:number;
   initial:number;
+}
+
+function monthEnd(month:string){
+  const [year,mm]=month.split('-').map(Number);
+  return month+'-'+String(new Date(Date.UTC(year,mm,0)).getUTCDate()).padStart(2,'0');
 }
 
 class Capacity {
@@ -76,46 +86,60 @@ function cohorts(state:State,station:string,month:string){
     const properties=present(state.agreements,demand.agreement);
     needs.push({
       id:demand.id,
+      agreement:properties.id,
       free:amount,
       pathways:properties.pathways,
       limit:properties.maxIntensity,
       start:properties.validFrom,
-      through:properties.validThrough
+      through:properties.validThrough,
+      purpose:properties.purpose
     });
   }
   const sources:Source[]=[];
   for (const entry of state.batches.values()){
     if (entry.batch.station!==station||entry.batch.month!==month) continue;
-    const balance=supplyBalance(state,entry.batch.id);
-    if (!balance.certificate||!balance.freeKg) continue;
-    sources.push({
-      id:entry.batch.id,
-      pathway:entry.batch.pathway,
-      free:balance.freeKg,
-      strength:balance.certificate.intensity,
-      services:entry.intakes.filter(r=>r.acceptedKg>0).map(r=>r.day)
-    });
+    const physical=physicalShareBalance(state,entry.batch.id);
+    if (!physical.freePhysicalKg) continue;
+    for (const certId of entry.releasedCertificates){
+      const cert=present(state.certificates,certId);
+      if (cert.check?.outcome!=='approve') continue;
+      const balance=certificateBalance(state,certId);
+      if (!balance.freeKg) continue;
+      sources.push({
+        id:entry.batch.id,
+        certificate:certId,
+        pathway:entry.batch.pathway,
+        free:balance.freeKg,
+        strength:cert.source.intensity,
+        method:cert.source.method,
+        methodVersion:cert.source.methodVersion,
+        services:entry.intakes.filter(r=>r.acceptedKg>0).map(r=>r.day)
+      });
+    }
   }
   return {needs:needs.sort((a,b)=>ordered(a.id,b.id)),sources:sources.sort((a,b)=>ordered(a.id,b.id))};
 }
 
-function usable(source:Source,need:Need){
-  return need.pathways.includes(source.pathway)&&need.limit>=source.strength&&
-    source.services.every(date=>need.start<=date&&date<=need.through);
+function usable(state:State,source:Source,need:Need,onDay:string){
+  if (!(need.pathways.includes(source.pathway)&&need.limit>=source.strength&&
+    source.services.every(date=>need.start<=date&&date<=need.through))) return false;
+  const agreement=present(state.agreements,need.agreement);
+  return agreementAccepts(state,agreement,source.method,source.methodVersion,onDay);
 }
 
-function optimum(needs:Need[],sources:Source[]){
+function optimum(state:State,needs:Need[],sources:Source[],onDay:string){
   const left=(i:number)=>i+1;
   const right=(j:number)=>sources.length+j+1;
   const sink=sources.length+needs.length+1;
   const graph=new Capacity(sink+1);
-  const edges:Array<{batch:string;demand:string;edge:Edge}>=[];
+  const edges:Array<{batch:string;certificate:string;method:string;methodVersion:string;demand:string;edge:Edge}>=[];
   for (const [i,source] of sources.entries()){
     graph.attach(0,left(i),source.free);
     for (const [j,need] of needs.entries()){
-      if (!usable(source,need)) continue;
+      if (!usable(state,source,need,onDay)) continue;
       const edge=graph.attach(left(i),right(j),Math.min(source.free,need.free));
-      edges.push({batch:source.id,demand:need.id,edge});
+      edges.push({batch:source.id,certificate:source.certificate,method:source.method,
+        methodVersion:source.methodVersion,demand:need.id,edge});
     }
   }
   for (const [j,need] of needs.entries()){
@@ -126,7 +150,8 @@ function optimum(needs:Need[],sources:Source[]){
     coverage=sum([coverage,amount],'可覆盖的需求量');
   }
   const lines=edges.filter(({edge})=>edge.initial>edge.capacity)
-    .map(({batch,demand,edge})=>({batch,demand,kg:edge.initial-edge.capacity}));
+    .map(({batch,certificate,method,methodVersion,demand,edge})=>(
+      {batch,certificate,method,methodVersion,demand,kg:edge.initial-edge.capacity}));
   return {coverage,lines};
 }
 
@@ -135,12 +160,14 @@ export function supplyGap(state:State,actor:Actor,station:string,month:string){
   stationOf(state,station);
   const {needs,sources}=cohorts(state,station,month);
   const closed=[...state.statements.values()].some(s=>s.statement.station===station&&s.statement.month===month);
-  const {coverage,lines}=closed?{coverage:0,lines:[]}:optimum(needs,sources);
+  const onDay=monthEnd(month);
+  const {coverage,lines}=closed?{coverage:0,lines:[]}:optimum(state,needs,sources,onDay);
   const remaining=needs.map(need=>({
     demand:need.id,
     free:need.free,
     uncovered:need.free-sum(lines.filter(row=>row.demand===need.id).map(row=>row.kg),'需求可覆盖量'),
-    eligible:sources.filter(source=>usable(source,need)).map(source=>source.id)
+    eligible:sources.filter(source=>usable(state,source,need,onDay))
+      .map(source=>({batch:source.id,certificate:source.certificate,method:source.method,methodVersion:source.methodVersion}))
   }));
   return {
     station,month,closed,coverage,

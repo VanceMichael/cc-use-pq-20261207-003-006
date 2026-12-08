@@ -2,14 +2,24 @@ import {digest} from '../core/canonical.js';
 import {ordered,present,product,requireValue,sum} from '../core/input.js';
 import {demandBalance} from '../business/claims.js';
 import {permissions,stationOf} from '../business/directory.js';
-import {supplyBalance} from '../business/supply.js';
+import {certificateBalance,physicalShareBalance,supplyBalance} from '../business/supply.js';
 import type {Actor,State} from '../business/model.js';
 
 export function supplyView(state:State,user:Actor,id:string){
   const entry=present(state.batches,id);
   permissions(user,['administrator','receiving','planner','reviewer','finance'],entry.batch.station);
   const balance=supplyBalance(state,id);
-  const checked=entry.certificate?present(state.certificates,entry.certificate):null;
+  const physical=physicalShareBalance(state,id);
+  const certificates=entry.certificates.map(certId=>{
+    const cert=present(state.certificates,certId);
+    return {
+      id:certId,
+      source:cert.source,
+      check:cert.check,
+      released:entry.releasedCertificates.includes(certId),
+      balance:certificateBalance(state,certId)
+    };
+  });
   const assigned=[...state.allocations.values()].flatMap(hold=>{
     const matches=hold.allocation.items.filter(line=>line.batch===id);
     return matches.map(line=>({
@@ -24,11 +34,13 @@ export function supplyView(state:State,user:Actor,id:string){
   return {
     batch:entry.batch,
     intakes:entry.intakes,
-    certificate:checked,
+    certificates,
+    certificate:entry.certificate?present(state.certificates,entry.certificate):null,
     release:balance.certificate?.id??null,
     balance:{
       acceptedKg:balance.acceptedKg,heldKg:balance.heldKg,releasedKg:balance.releasedKg,
-      reservedKg:balance.reservedKg,claimedKg:balance.claimedKg,freeKg:balance.freeKg
+      reservedKg:balance.reservedKg,claimedKg:balance.claimedKg,freeKg:balance.freeKg,
+      freePhysicalKg:physical.freePhysicalKg
     },
     allocations:assigned
   };

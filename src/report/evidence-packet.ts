@@ -21,8 +21,8 @@ function sourceCopy(state:State,batchId:string,certificateId:string):Copy{
   const entry=present(state.batches,batchId);
   const proof=present(state.certificates,certificateId);
   const balance=supplyBalance(state,batchId);
-  requireValue(balance.certificate?.id===certificateId&&proof.check?.outcome==='approve',
-    'evidence-mismatch','发放记录的签收证书无法核对',500);
+  requireValue(entry.releasedCertificates.includes(certificateId)&&proof.check?.outcome==='approve',
+    'evidence-mismatch','发放记录的签收证明无法核对',500);
   return {
     batch:entry.batch.id,
     station:entry.batch.station,
@@ -35,7 +35,7 @@ function sourceCopy(state:State,batchId:string,certificateId:string):Copy{
     measured:{
       acceptedKg:balance.acceptedKg,
       heldKg:balance.heldKg,
-      quantityOutsideCertificateKg:balance.acceptedKg-balance.releasedKg
+      quantityOutsideCertificateKg:balance.acceptedKg-proof.source.coveredKg
     },
     intakes:[...entry.intakes].sort((a,b)=>ordered(a.day,b.day)||ordered(a.id,b.id))
   };
@@ -46,15 +46,19 @@ function claimCopy(state:State,id:string,withBatch:(a:string,b:string)=>void){
   for (const line of claim.lines) withBatch(line.batch,line.certificate);
   const intensities=new Map<string,number[]>();
   for (const line of claim.lines){
-    const group=intensities.get(line.method)??[];
+    const group=intensities.get(line.method+'@'+line.methodVersion)??[];
     group.push(product(line.kg,line.intensity,'凭证强度加权量'));
-    intensities.set(line.method,group);
+    intensities.set(line.method+'@'+line.methodVersion,group);
   }
-  const methodBreakdown=[...intensities.entries()].sort(([a],[b])=>ordered(a,b)).map(([method,values])=>({
-    method,
-    kilograms:sum(claim.lines.filter(line=>line.method===method).map(line=>line.kg),'口径分组权益量'),
-    intensityWeight:sum(values,'口径分组加权强度')
-  }));
+  const methodBreakdown=[...intensities.entries()].sort(([a],[b])=>ordered(a,b)).map(([caliber,values])=>{
+    const [method,methodVersion]=caliber.split('@');
+    return {
+      method,
+      methodVersion,
+      kilograms:sum(claim.lines.filter(line=>line.method+'@'+line.methodVersion===caliber).map(line=>line.kg),'口径分组权益量'),
+      intensityWeight:sum(values,'口径分组加权强度')
+    };
+  });
   const weight=sum(claim.lines.map(row=>row.kg),'凭证明细量');
   requireValue(claim.kg===weight&&claim.dueCents===product(weight,claim.centsPerKilogram,'凭证明细金额'),
     'claim-proof','凭证金额与计量无法复算',500);
@@ -78,11 +82,11 @@ export function packet(state:State,actor:Actor,id:string){
   const entry=present(state.statements,id);
   const {statement}=entry;
   permissions(actor,['administrator','finance','reviewer'],statement.station);
+  // 同一批次可有多份不同口径证明，按“批次+证明”唯一索引，避免把不同证明混为一份
   const seen=new Map<string,Copy>();
   const index=(batch:string,certificate:string)=>{
-    const original=seen.get(batch);
-    requireValue(!original||original.certificate.id===certificate,'batch-conflict','同批次收到两个有效版本',500);
-    if (!original) seen.set(batch,sourceCopy(state,batch,certificate));
+    const key=batch+'|'+certificate;
+    if (!seen.has(key)) seen.set(key,sourceCopy(state,batch,certificate));
   };
   const claims=statement.lines.map(line=>{
     const receipt=claimCopy(state,line.claim,index);
@@ -91,10 +95,10 @@ export function packet(state:State,actor:Actor,id:string){
     return receipt;
   });
   const document={
-    schema:1,
+    schema:2,
     statement,
     claims,
-    sourceBatches:[...seen.values()].sort((a,b)=>ordered(a.batch,b.batch))
+    sourceBatches:[...seen.values()].sort((a,b)=>ordered(a.batch,b.batch)||ordered(a.certificate.id,b.certificate.id))
   };
   return {document,fingerprint:digest(document)};
 }

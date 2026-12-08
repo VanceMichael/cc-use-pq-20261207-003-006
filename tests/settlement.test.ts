@@ -36,7 +36,7 @@ test('核对摘要过时和待办阻止关账，已出账明细锁定',()=>{
     assert.throws(()=>db.write('finance','issue-statement',{id:'apr',station:'east',month:'2026-04',proof:before.proof}),/结束后/);
     db.timezone(closeDate);
     assert.throws(()=>db.write('finance','issue-statement',{id:'apr',station:'east',month:'2026-04',proof:before.proof}),/已变化/);
-    db.write('planner','reserve-allocation',{...hold,id:'unfinished',items:[{batch:'lot',kg:100}]});
+    db.write('planner','reserve-allocation',{...hold,id:'unfinished',items:[{batch:'lot',certificate:'cert-lot',kg:100}]});
     const pending=preview(db);
     assert.equal(pending.totalKg,450);
     assert.equal(pending.totalCents,39150);

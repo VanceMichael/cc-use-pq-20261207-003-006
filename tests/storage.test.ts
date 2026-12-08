@@ -42,9 +42,9 @@ test('两个写入连接同一数据库，第二个读到已消耗额度',()=>{
     assert.equal(opened+1,first.sequence);
     assert.equal(before.freeKg,250);
     assert.throws(()=>other!.commit(actors.planner,'second',undefined,{name:'reserve-allocation',
-      body:{...hold,id:'new',items:[{batch:'lot',kg:260}]}}),/当前未分配量/);
+      body:{...hold,id:'new',items:[{batch:'lot',certificate:'cert-lot',kg:260}]}}),/当前未分配量/);
     const receipt=other.commit(actors.planner,'second',undefined,{name:'reserve-allocation',
-      body:{...hold,id:'new',items:[{batch:'lot',kg:250}]}});
+      body:{...hold,id:'new',items:[{batch:'lot',certificate:'cert-lot',kg:250}]}});
     assert.equal(receipt.sequence,first.sequence+1);
     assert.equal(db.journal.read(state=>supplyBalance(state,'lot')).freeKg,0);
     db.journal.close();

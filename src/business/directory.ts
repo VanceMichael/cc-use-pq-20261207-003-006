@@ -1,5 +1,6 @@
 import {absent,day,distinct,fields,integer,label,pattern,present,ref,requireValue,selected,vector} from '../core/input.js';
 import {pathways,roles,uses,type Actor,type Agreement,type Context,type Event,type Role,type State,type Station} from './model.js';
+import {methodActiveFor} from './methods.js';
 
 export function actor(raw:unknown):Actor{
   const d=fields(raw,['id','role','station','customer']);
@@ -45,7 +46,12 @@ export function addStation(state:State,{actor}:Context,raw:unknown):Event[]{
 export function addAgreement(state:State,{actor}:Context,raw:unknown):Event[]{
   permissions(actor,['administrator']);
   const d=fields(raw,['id','customer','station','validFrom','validThrough','pathways',
-    'purpose','maxKilograms','maxIntensity','centsPerKilogram']);
+    'purpose','maxKilograms','maxIntensity','centsPerKilogram'],
+    ['acceptedMethods','conversionsAllowed']);
+  const acceptedMethods=Object.hasOwn(d,'acceptedMethods')
+    ?distinct(vector(d.acceptedMethods,1,100,x=>ref(x,'认可核算方法')),x=>x)
+    :[];
+  const conversionsAllowed=Object.hasOwn(d,'conversionsAllowed')?d.conversionsAllowed===true:false;
   const agreement:Agreement={
     id:ref(d.id,'协议'),
     customer:ref(d.customer,'客户'),
@@ -56,13 +62,32 @@ export function addAgreement(state:State,{actor}:Context,raw:unknown):Event[]{
     purpose:selected(d.purpose,uses,'权益用途'),
     maxKilograms:integer(d.maxKilograms,1,100_000_000,'月配额'),
     maxIntensity:integer(d.maxIntensity,0,1_000_000,'最大强度'),
-    centsPerKilogram:integer(d.centsPerKilogram,0,1_000_000,'每千克费用分值')
+    centsPerKilogram:integer(d.centsPerKilogram,0,1_000_000,'每千克费用分值'),
+    acceptedMethods,
+    conversionsAllowed
   };
   const station=stationOf(state,agreement.station);
   absent(state.agreements,agreement.id);
   requireValue(agreement.validFrom>=station.opened&&agreement.validFrom<=agreement.validThrough,
     'agreement-date','协议期间不能早于开站或结束早于开始');
+  // 显式声明的认可方法必须是已登记口径，避免协议引用不存在的方法
+  for (const name of acceptedMethods){
+    requireValue([...state.methods.values()].some(m=>m.id===name),
+      'agreement-method','协议认可的核算方法尚未登记：'+name);
+  }
   return [{type:'agreement-added',value:agreement}];
+}
+
+/**
+ * 协议在某业务日认可某方法版本用于其用途。
+ * 未显式声明方法清单的旧协议按“不限方法”处理；方法未登记时按历史数据放行，
+ * 一旦显式声明认可方法或登记册中存在该方法，则严格按登记有效性核对。
+ */
+export function agreementAccepts(state:State,agreement:Agreement,methodId:string,version:string,onDay:string){
+  if (agreement.acceptedMethods.length&&!agreement.acceptedMethods.includes(methodId)) return false;
+  const method=state.methods.get(methodId+'@'+version);
+  if (!method) return true; // 历史证明在方法登记册建立前已存在
+  return methodActiveFor(method,agreement.purpose,onDay);
 }
 
 export function agreementFor(state:State,id:string,station:string,month:string){

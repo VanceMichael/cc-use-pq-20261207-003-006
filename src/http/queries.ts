@@ -14,6 +14,7 @@ import {supplyGap} from '../report/supply-gap.js';
 import {dispatchBoard} from '../report/dispatch-board.js';
 import {receivingTrace} from '../report/receiving-trace.js';
 import {timeline,type JournalLine} from '../report/timeline.js';
+import {methodRegistryView,methodView} from '../report/methods-view.js';
 import {parameter,queryKeys} from './transport.js';
 
 export function query(state:State,user:Actor,parts:string[],url:URL,history:JournalLine[]){
@@ -72,6 +73,16 @@ export function query(state:State,user:Actor,parts:string[],url:URL,history:Jour
   if (parts.length===4&&kind==='demands'&&extra==='candidates'){
     queryKeys(url,[]);
     return allocationCandidates(state,user,ref(arg,'需求编号'));
+  }
+  if (parts.length===3&&kind==='methods'){
+    queryKeys(url,['asOf']);
+    const asOf=url.searchParams.has('asOf')?day(parameter(url,'asOf')):new Date().toISOString().slice(0,10);
+    return methodRegistryView(state,user,asOf);
+  }
+  if (parts.length===4&&kind==='methods'){
+    queryKeys(url,[]);
+    requireValue(/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(extra),'ref','填写有效的方法版本');
+    return methodView(state,user,ref(arg,'方法'),extra);
   }
   if (parts.length===5&&kind==='statements'){
     queryKeys(url,[]);

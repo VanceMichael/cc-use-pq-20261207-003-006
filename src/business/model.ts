@@ -11,6 +11,46 @@ export interface Actor {
   station:string|null;
   customer:string|null;
 }
+
+export interface MethodRetirement {
+  use:Use;
+  retiredAt:string;
+  notice:string;
+}
+export interface AttestMethod {
+  id:string;
+  version:string;
+  basis:string;
+  validFrom:string;
+  validThrough:string;
+  uses:Use[];
+  retired:MethodRetirement[];
+}
+export interface ConversionRule {
+  id:string;
+  fromMethod:string;
+  fromVersion:string;
+  toMethod:string;
+  toVersion:string;
+  basis:string;
+  factorNumerator:number;
+  factorDenominator:number;
+  validFrom:string;
+  validThrough:string;
+}
+export interface ConversionTrace {
+  rule:string;
+  fromMethod:string;
+  fromVersion:string;
+  toMethod:string;
+  toVersion:string;
+  factorNumerator:number;
+  factorDenominator:number;
+  baseKg:number;
+  convertedKg:number;
+  remainderKg:number;
+  basis:string;
+}
 export interface Station {
   id:string;
   name:string;
@@ -28,6 +68,8 @@ export interface Agreement {
   maxKilograms:number;
   maxIntensity:number;
   centsPerKilogram:number;
+  acceptedMethods:string[];
+  conversionsAllowed:boolean;
 }
 export interface Batch {
   station:string;
@@ -55,8 +97,10 @@ export interface Certificate {
   externalId:string;
   serial:string;
   acceptedKg:number;
+  coveredKg:number;
   intensity:number;
   method:string;
+  methodVersion:string;
   evidence:string;
 }
 export interface Check {
@@ -73,12 +117,22 @@ export interface Demand {
   kg:number;
   memo:string;
 }
+export interface AllocationLine {
+  batch:string;
+  certificate:string;
+  kg:number;
+  method:string;
+  methodVersion:string;
+  conversion:ConversionTrace|null;
+}
 export interface Allocation {
   id:string;
   demand:string;
   station:string;
   kg:number;
-  items:Array<{batch:string;certificate:string;kg:number}>;
+  method:string;
+  methodVersion:string;
+  items:AllocationLine[];
 }
 export interface ClaimLine {
   batch:string;
@@ -86,6 +140,8 @@ export interface ClaimLine {
   kg:number;
   intensity:number;
   method:string;
+  methodVersion:string;
+  conversion:ConversionTrace|null;
   evidence:string;
 }
 export interface Claim {
@@ -109,6 +165,8 @@ export interface StatementLine {
   purpose:Use;
   kg:number;
   dueCents:number;
+  method:string;
+  methodVersion:string;
   proof:string;
 }
 export interface Statement {
@@ -155,10 +213,14 @@ export interface PaymentAdjustment {
 export type Event=
  | {type:'station-added';value:Station}
  | {type:'agreement-added';value:Agreement}
+ | {type:'method-registered';value:AttestMethod}
+ | {type:'conversion-registered';value:ConversionRule}
+ | {type:'method-retired';method:string;version:string;use:Use;at:string;notice:string}
  | {type:'batch-instructed';value:Batch}
  | {type:'intake-recorded';value:Intake}
  | {type:'certificate-filed';value:Certificate}
  | {type:'certificate-checked';certificate:string;value:Check}
+ | {type:'certificate-released';batch:string;certificate:string}
  | {type:'batch-released';batch:string;certificate:string}
  | {type:'demand-placed';value:Demand}
  | {type:'allocation-reserved';value:Allocation}
@@ -173,6 +235,8 @@ export type Event=
 export interface BatchEntry {
   batch:Batch;
   intakes:Intake[];
+  certificates:string[];
+  releasedCertificates:string[];
   certificate:string|null;
   releasedCertificate:string|null;
 }
@@ -195,6 +259,8 @@ export interface AllocationEntry {
 export interface State {
   stations:Map<string,Station>;
   agreements:Map<string,Agreement>;
+  methods:Map<string,AttestMethod>;
+  conversionRules:Map<string,ConversionRule>;
   batches:Map<string,BatchEntry>;
   certificates:Map<string,CertificateEntry>;
   demands:Map<string,DemandEntry>;

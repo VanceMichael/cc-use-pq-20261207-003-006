@@ -2,7 +2,7 @@ import {digest} from '../core/canonical.js';
 import {ordered,sum} from '../core/input.js';
 import {demandBalance} from '../business/claims.js';
 import {permissions,stationOf} from '../business/directory.js';
-import {supplyBalance} from '../business/supply.js';
+import {physicalShareBalance,supplyBalance} from '../business/supply.js';
 import {customerPosition} from '../business/payments.js';
 import type {Actor,State} from '../business/model.js';
 
@@ -32,7 +32,14 @@ export function audit(state:State,actor:Actor,station:string,month:string){
     add(errors,'quantity',claim.id,claim.dueCents!==claim.kg*claim.centsPerKilogram,'金额不对应冻结单价');
     for (const line of claim.lines){
       const proof=state.certificates.get(line.certificate);
-      add(errors,'evidence',claim.id,!proof||proof.source.batch!==line.batch||proof.source.method!==line.method||
+      // 折算行的方法/版本是目标口径，与来源证明不同属正常；其来源字段仍须一致，且转换痕迹须齐全
+      const caliberMatches=line.conversion
+        ? proof?.source.method===line.conversion.fromMethod&&
+          proof?.source.methodVersion===line.conversion.fromVersion&&
+          line.method===line.conversion.toMethod&&line.methodVersion===line.conversion.toVersion&&
+          line.conversion.baseKg===line.kg
+        : proof?.source.method===line.method&&proof?.source.methodVersion===line.methodVersion;
+      add(errors,'evidence',claim.id,!proof||proof.source.batch!==line.batch||!caliberMatches||
         proof.source.intensity!==line.intensity||proof.source.evidence!==line.evidence||
         proof.check?.outcome!=='approve','明细与原证书内容或审核记录不一致');
       issuedByBatch.set(line.batch,sum([issuedByBatch.get(line.batch)??0,line.kg],'批次已发量'));
@@ -43,6 +50,12 @@ export function audit(state:State,actor:Actor,station:string,month:string){
     add(errors,'quantity',entry.batch.id,entry.batch.expectedKg<balance.acceptedKg+balance.heldKg,'签收超过计划');
     add(errors,'quantity',entry.batch.id,balance.releasedKg>balance.acceptedKg,'释放量高于签收量');
     add(errors,'quantity',entry.batch.id,balance.claimedKg!==(issuedByBatch.get(entry.batch.id)??0),'台账占用与实际发放不一致');
+    // 多份证明声明的实物份额合计不得超过实际签收，防止两个口径重复占用同一实物
+    const covered=sum(entry.certificates.map(id=>state.certificates.get(id)!.source.coveredKg),'证明覆盖份额');
+    add(errors,'evidence',entry.batch.id,covered>balance.acceptedKg,'证明覆盖的实物份额超过实际签收');
+    const physical=physicalShareBalance(state,entry.batch.id);
+    add(errors,'quantity',entry.batch.id,physical.reservedKg+physical.claimedKg>physical.acceptedKg,
+      '共享实物份额被重复预留或发放');
   }
   for (const entry of demands){
     const balance=demandBalance(state,entry.demand.id);

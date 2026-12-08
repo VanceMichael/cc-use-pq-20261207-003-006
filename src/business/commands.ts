@@ -1,4 +1,5 @@
 import {addAgreement,addStation} from './directory.js';
+import {registerConversion,registerMethod,retireMethodUse} from './methods.js';
 import {checkCertificate,fileCertificate,instructBatch,recordIntake,releaseBatch} from './supply.js';
 import {issueClaim,placeDemand,release,reserve} from './claims.js';
 import {dispatchStatement,issueStatement,receiveStatement} from './settlement.js';
@@ -8,6 +9,9 @@ import {fields,ref,requireValue} from '../core/input.js';
 export const commands={
   'add-station':addStation,
   'add-agreement':addAgreement,
+  'register-method':registerMethod,
+  'register-conversion':registerConversion,
+  'retire-method-use':retireMethodUse,
   'instruct-batch':instructBatch,
   'record-intake':recordIntake,
   'file-certificate':fileCertificate,

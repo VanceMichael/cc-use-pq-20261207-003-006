@@ -105,6 +105,7 @@ function match(chain:Links,event:Event){
     case 'intake-recorded': return chain.batch.has(event.value.batch);
     case 'certificate-filed': return chain.certificate.has(event.value.id);
     case 'certificate-checked': return chain.certificate.has(event.certificate);
+    case 'certificate-released': return chain.batch.has(event.batch);
     case 'batch-released': return chain.batch.has(event.batch);
     case 'demand-placed': return chain.demand.has(event.value.id);
     case 'allocation-reserved': return chain.allocation.has(event.value.id);

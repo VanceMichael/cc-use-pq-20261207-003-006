@@ -16,15 +16,17 @@ Node.js 22.16 或更新的 22.x 版本，使用仓库锁定的 TypeScript。已�
 
 | 动作 | 用途 |
 |---|---|
-| add-station、add-agreement | 登记站点、币种、期限、客户和额度限制 |
+| add-station、add-agreement | 登记站点、币种、期限、客户和额度限制；协议可带 `acceptedMethods` 认可口径清单与 `conversionsAllowed` 折算许可 |
+| register-method、register-conversion、retire-method-use | 登记核算方法版本的有效区间与适用用途、可核对的折算规则、停用某用途（旧凭证仍可回查） |
 | instruct-batch、record-intake | 按站点登记供给及独立磅单 |
-| file-certificate、check-certificate、release-batch | 保存来源证明、由审核员签认、发布认定数量 |
-| place-demand、reserve-allocation、release-allocation、issue-claim | 登记需求、占用与释放额度、发放凭证 |
+| file-certificate、check-certificate、release-batch | 保存来源证明（一个批次可挂多份不同方法版本，各声明覆盖的实物份额）、由审核员签认、按证明发布 |
+| place-demand、reserve-allocation、release-allocation、issue-claim | 登记需求、按同一可比较口径占用共享实物份额、释放额度、发放带方法版本与折算痕迹的凭证 |
 | issue-statement、dispatch-statement、receive-statement | 使用预览中的摘要结清一站一月、记录送达和客户回执 |
 | record-payment、reverse-payment | 登记到账分配或引用原到账部分冲回 |
 
 查询的 JSON 包含 `version` 与 `data`。常用路径如下，所有月使用 `YYYY-MM`。
 
+- `/v1/methods?asOf=...`、`/v1/methods/{id}/{version}` 回读方法版本有效范围、用途适用、停用记录与折算规则。
 - `/v1/batches/{id}`、`/v1/demands/{id}`、`/v1/demands/{id}/candidates`、`/v1/claims/{id}` 分别查批次、需求、候选额度和发放证据。
 - `/v1/stations/{id}?month=...`、`/v1/obligations/{id}?month=...`、`/v1/intake-desk/{id}?month=...` 查实际作业。`/v1/supply-gap/{id}?month=...` 考虑需求间的共用供给，给出可覆盖上限，不据此占用。
 - `/v1/receiving-trace/{id}?from=...&through=...` 查实际签收日及同站磅单，可选 `ticket`。
@@ -32,4 +34,15 @@ Node.js 22.16 或更新的 22.x 版本，使用仓库锁定的 TypeScript。已�
 - `/v1/statements/{id}/evidence` 导出财务证据，`/v1/timeline/{batch|demand|claim|statement}/{id}` 分页回读事务证据，可用 `after` 跳到下一页。
 - `/v1/cash-book/{station}?month=...`、`/v1/dispatch-board/{station}?from=...&through=...` 和 `/v1/audit/{station}?month=...` 用于跟踪应收及核对账务。
 
-所有数量为整数千克，费用为相应币种的整数分值，强度为合成指标，保留核算方法。办理时点用 UTC，历史业务日为输入的合成日期。签收和暂挂共用采购上限。证书覆盖量只能来自实际签收；通过复核前不可使用。分配时检查签约站点与月份、协议有效日、来源路线、强度上限和剩余量。关账要求不存在尚未发放的占用或未完成审核的签收，客户签收之后才登记到账。部分退回调整应收，已经出具的账单和凭据继续按原编号查阅。SQLite 事务保存命令回执和事件，重开时按连贯序号与摘要重放。
+所有数量为整数千克，费用为相应币种的整数分值，强度为合成指标，保留核算方法。办理时点用 UTC，历史业务日为输入的合成日期。签收和暂挂共用采购上限。证明覆盖量只能来自实际签收；通过复核前不可使用。分配时检查签约站点与月份、协议有效日、来源路线、强度上限和剩余量。关账要求不存在尚未发放的占用或未完成审核的签收，客户签收之后才登记到账。部分退回调整应收，已经出具的账单和凭据继续按原编号查阅。SQLite 事务保存命令回执和事件，重开时按连贯序号与摘要重放。
+
+## 双审计口径与共享实物份额
+
+同一合作站可就同一批实际签收量登记多份不同核算方法（含版本）的证明，规则如下：
+
+- **方法登记册**：方法按 `方法@版本` 登记有效起止日和适用用途（航空 `airline-program`、物流 `freight-program`）。`retire-method-use` 只停止某方法版本对某用途的新业务，已发凭证继续按当时版本回查；月中换版后，新申请按通知允许的版本办理。
+- **共享实物份额**：每份证明用 `coveredKg` 声明覆盖的批次实物份额，同一批次各证明覆盖份额合计不得超过实际签收量，同一方法版本对一批次只能登记一份证明。所有预留和发放都落到批次级的同一物理份额池（`freePhysicalKg`），方法 A 用过的实物份额不能再经方法 B 发给另一人。
+- **合同选择**：协议用 `acceptedMethods` 声明认可口径（航空可限定唯一方法），用 `conversionsAllowed` 明确是否允许折算。候选预览 `/v1/demands/{id}/candidates` 按方法+版本分组给出可用量与不可用原因（如 `method-not-accepted`、`method-inactive`）。
+- **同口径约束**：一笔多批占用只能使用同一可比较口径（方法+版本），系统拒绝逐行择优拼接互不兼容的候选。
+- **规则化折算**：仅当协议 `conversionsAllowed` 为真且存在当日有效、已登记的 `register-conversion` 依据（最简整数比系数）时才可折算。折算只产生核算视图，预留的底层物理份额不变；除不尽的尾数显式记录在占用行的 `conversion.remainderKg` 并保留在原份额上。
+- **账单不混算强度**：结算条目和证据包各自携带方法与版本，并按口径在 `methodBreakdown` 分列，不把不可比较的强度汇成单一对外指标。`npm test` 中的 `dual-method.test.ts` 用一个同时挂 A、B 两种证明、先后服务航空与物流且 B 月中换版的批次，端到端验证余量、可选量、发放证据、折算尾数与历史账单。
